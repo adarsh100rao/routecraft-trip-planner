@@ -14,11 +14,12 @@ interface ChatMessage {
 interface Props {
   trip: TripResponse;
   activeDay: number;
+  isOpen: boolean;
+  onClose: () => void;
   onTripUpdated: (trip: TripResponse) => void;
 }
 
-export function TripCopilotPanel({ trip, activeDay, onTripUpdated }: Props) {
-  const [isOpen, setIsOpen] = useState(false);
+export function TripCopilotPanel({ trip, activeDay, isOpen, onClose, onTripUpdated }: Props) {
   const [input, setInput] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -90,20 +91,11 @@ export function TripCopilotPanel({ trip, activeDay, onTripUpdated }: Props) {
   };
 
   if (!isOpen) {
-    return (
-      <button
-        type="button"
-        onClick={() => setIsOpen(true)}
-        className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#FF6B4A] to-[#FFB547] px-4 py-3 text-sm font-bold text-[#1A0F0A] shadow-xl shadow-[#FF6B4A]/30 transition hover:scale-[1.03] hover:from-[#FF8566] hover:to-[#FFC366]"
-      >
-        <Sparkles className="h-4 w-4" />
-        Trip Copilot
-      </button>
-    );
+    return null;
   }
 
   return (
-    <div className="fixed bottom-5 right-5 z-50 flex h-[540px] max-h-[calc(100vh-3rem)] w-[390px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-[#24304A] bg-[#131C2E]/95 shadow-2xl shadow-black/60 backdrop-blur-xl">
+    <div className="fixed top-16 right-4 z-50 flex h-[540px] max-h-[calc(100vh-8rem)] w-[390px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-[#24304A] bg-[#131C2E]/95 shadow-2xl shadow-black/60 backdrop-blur-xl sm:right-6">
       {/* Header */}
       <div className="flex items-center justify-between border-b border-[#24304A] bg-[#0B1220]/80 px-4 py-3">
         <div className="flex items-center gap-2.5">
@@ -131,7 +123,7 @@ export function TripCopilotPanel({ trip, activeDay, onTripUpdated }: Props) {
           )}
           <button
             type="button"
-            onClick={() => setIsOpen(false)}
+            onClick={onClose}
             className="rounded-lg p-1.5 text-slate-400 transition hover:bg-[#24304A]/60 hover:text-slate-100"
             title="Close Copilot"
           >

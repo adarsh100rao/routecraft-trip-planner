@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Compass, Loader2, Map, SlidersHorizontal, Wallet } from 'lucide-react';
+import { ArrowLeft, Compass, Loader2, Map, SlidersHorizontal, Sparkles, Wallet } from 'lucide-react';
 import { useTripStream } from './hooks/useTripStream';
 import { TripInputForm } from './components/TripInputForm';
 import { GenerationStepper } from './components/GenerationStepper';
@@ -33,6 +33,7 @@ export function App() {
   const [hoveredStopId, setHoveredStopId] = useState<string | null>(null);
   const [excludedByDay, setExcludedByDay] = useState<Record<number, string[]>>({});
   const [isReoptimizing, setIsReoptimizing] = useState(false);
+  const [isCopilotOpen, setIsCopilotOpen] = useState(false);
 
   // Restore saved trip from PostgreSQL on page refresh if ?tripId=... is present
   useEffect(() => {
@@ -116,7 +117,7 @@ export function App() {
         </div>
       )}
 
-      <header className="relative z-10 border-b border-[#24304A]/80 bg-[#0B1220]/75 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-[#24304A]/80 bg-[#0B1220]/85 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#FF6B4A]/15 ring-1 ring-[#FF6B4A]/35">
@@ -126,17 +127,28 @@ export function App() {
           </div>
 
           {trip && (
-            <button
-              onClick={() => {
-                setActiveDay(1);
-                setExcludedByDay({});
-                updateUrlParams(null);
-                reset();
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#24304A] bg-[#131C2E]/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-[#FF6B4A]/50 hover:text-white"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" /> New Trip
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsCopilotOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#FF6B4A] to-[#FFB547] px-3 py-1.5 text-xs font-bold text-[#1A0F0A] shadow shadow-[#FF6B4A]/25 transition hover:from-[#FF8566] hover:to-[#FFC366]"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Trip Copilot
+              </button>
+              <button
+                onClick={() => {
+                  setIsCopilotOpen(false);
+                  setActiveDay(1);
+                  setExcludedByDay({});
+                  updateUrlParams(null);
+                  reset();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#24304A] bg-[#131C2E]/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-[#FF6B4A]/50 hover:text-white"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" /> New Trip
+              </button>
+            </div>
           )}
         </div>
       </header>
@@ -285,6 +297,8 @@ export function App() {
             <TripCopilotPanel
               trip={trip}
               activeDay={activeDayPlan.dayNumber}
+              isOpen={isCopilotOpen}
+              onClose={() => setIsCopilotOpen(false)}
               onTripUpdated={setTrip}
             />
           </div>
