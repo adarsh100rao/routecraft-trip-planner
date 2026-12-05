@@ -1,13 +1,16 @@
 package com.tripengine.controller;
 
+import com.tripengine.dto.request.AgentChatRequest;
 import com.tripengine.dto.request.GenerateTripRequest;
 import com.tripengine.dto.request.ReoptimizeDayRequest;
 import com.tripengine.dto.request.UpdateStopRequest;
+import com.tripengine.dto.response.AgentChatResponse;
 import com.tripengine.dto.response.DayPlanResponse;
 import com.tripengine.dto.response.GenerateJobResponse;
 import com.tripengine.dto.response.StopResponse;
 import com.tripengine.dto.response.TripResponse;
 import com.tripengine.service.SseJobRegistry;
+import com.tripengine.service.TripCopilotAgentService;
 import com.tripengine.service.TripGenerationOrchestrator;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -23,10 +26,15 @@ public class TripController {
 
     private final TripGenerationOrchestrator orchestrator;
     private final SseJobRegistry sseJobRegistry;
+    private final TripCopilotAgentService copilotAgentService;
 
-    public TripController(TripGenerationOrchestrator orchestrator, SseJobRegistry sseJobRegistry) {
+    public TripController(
+            TripGenerationOrchestrator orchestrator,
+            SseJobRegistry sseJobRegistry,
+            TripCopilotAgentService copilotAgentService) {
         this.orchestrator = orchestrator;
         this.sseJobRegistry = sseJobRegistry;
+        this.copilotAgentService = copilotAgentService;
     }
 
     @PostMapping("/generate")
@@ -75,5 +83,12 @@ public class TripController {
             @PathVariable int dayNumber,
             @RequestBody(required = false) ReoptimizeDayRequest request) {
         return orchestrator.reoptimizeDay(tripId, dayNumber, request);
+    }
+
+    @PostMapping("/{tripId}/chat")
+    public AgentChatResponse chatWithCopilot(
+            @PathVariable UUID tripId,
+            @Valid @RequestBody AgentChatRequest request) {
+        return copilotAgentService.chat(tripId, request);
     }
 }

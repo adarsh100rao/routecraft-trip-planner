@@ -4,6 +4,8 @@ import com.tripengine.domain.entity.ItineraryStop;
 import com.tripengine.domain.entity.Poi;
 import com.tripengine.domain.entity.Trip;
 import com.tripengine.domain.enums.InterestTag;
+import com.tripengine.domain.enums.PoiCategory;
+import com.tripengine.domain.enums.TripPace;
 import com.tripengine.domain.model.*;
 import com.tripengine.dto.request.GenerateTripRequest;
 import com.tripengine.dto.request.ReoptimizeDayRequest;
@@ -15,6 +17,7 @@ import com.tripengine.dto.response.TripResponse;
 import com.tripengine.integration.geocoding.GeocodingClient;
 import com.tripengine.integration.routing.RoutingClient;
 import com.tripengine.repository.ItineraryStopRepository;
+import com.tripengine.repository.PoiRepository;
 import com.tripengine.repository.TripRepository;
 import com.tripengine.service.clustering.DayClusterer;
 import com.tripengine.service.optimizer.ItineraryOptimizer;
@@ -43,6 +46,7 @@ public class TripGenerationOrchestrator {
     private final ItineraryOptimizer itineraryOptimizer;
     private final TripRepository tripRepository;
     private final ItineraryStopRepository stopRepository;
+    private final PoiRepository poiRepository;
     private final TripMapper tripMapper;
     private final SseJobRegistry sseJobRegistry;
     private final ExecutorService virtualThreadExecutor;
@@ -57,6 +61,7 @@ public class TripGenerationOrchestrator {
             ItineraryOptimizer itineraryOptimizer,
             TripRepository tripRepository,
             ItineraryStopRepository stopRepository,
+            PoiRepository poiRepository,
             TripMapper tripMapper,
             SseJobRegistry sseJobRegistry,
             ExecutorService virtualThreadExecutor,
@@ -69,6 +74,7 @@ public class TripGenerationOrchestrator {
         this.itineraryOptimizer = itineraryOptimizer;
         this.tripRepository = tripRepository;
         this.stopRepository = stopRepository;
+        this.poiRepository = poiRepository;
         this.tripMapper = tripMapper;
         this.sseJobRegistry = sseJobRegistry;
         this.virtualThreadExecutor = virtualThreadExecutor;
@@ -325,8 +331,11 @@ public class TripGenerationOrchestrator {
                 : trip.getTotalBudget() / trip.getDays();
 
         DayOfWeek dow = trip.getStartDate().plusDays(dayNumber - 1L).getDayOfWeek();
+        TripPace effectivePace = (request != null && request.paceOverride() != null)
+                ? request.paceOverride()
+                : trip.getPace();
         DayConstraints constraints = new DayConstraints(
-                dayNumber, dow, trip.getPace(), trip.getPeopleCount(), dailyBudget);
+                dayNumber, dow, effectivePace, trip.getPeopleCount(), dailyBudget);
 
         List<PlannedStop> replanned = itineraryOptimizer.optimizeDay(candidates, matrix, constraints, lockedStops);
 
@@ -363,5 +372,107 @@ public class TripGenerationOrchestrator {
         tripRepository.save(trip);
 
         return tripMapper.toDayPlanResponse(trip, dayNumber, newDayStops, polyline);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> searchAlternativePois(
+            UUID tripId, String categoryFilter, Integer maxPriceTier, String keyword) {
+        Trip trip = tripRepository.findWithStopsById(tripId)
+                .orElseThrow(() -> new NoSuchElementException("Trip not found: " + tripId));
+
+        Set<UUID> scheduledPoiIds = new HashSet<>();
+        for (ItineraryStop s : trip.getStops()) {
+            scheduledPoiIds.add(s.getPoi().getId());
+        }
+
+        SpatialTileService.TileFetchResult tileResult =
+                spatialTileService.getPoisNear(trip.getDestination(), new GeoPoint(trip.getCenterLat(), trip.getCenterLng()));
+
+        String normalizedCat = categoryFilter != null ? categoryFilter.trim().toUpperCase(Locale.ROOT) : "";
+        String normalizedQuery = keyword != null ? keyword.trim().toLowerCase(Locale.ROOT) : "";
+
+        return tileResult.pois().stream()
+                .filter(p -> !scheduledPoiIds.contains(p.getId()))
+                .filter(p -> {
+                    if (normalizedCat.isEmpty() || "ANY".equals(normalizedCat) || "ALL".equals(normalizedCat)) {
+                        return true;
+                    }
+                    if ("FOOD".equals(normalizedCat) || "DINING".equals(normalizedCat)) {
+                        return p.getCategory().isFood();
+                    }
+                    try {
+                        return p.getCategory() == PoiCategory.valueOf(normalizedCat);
+                    } catch (IllegalArgumentException ex) {
+                        return true;
+                    }
+                })
+                .filter(p -> maxPriceTier == null || maxPriceTier <= 0 || p.getPriceTier() <= maxPriceTier)
+                .filter(p -> {
+                    if (normalizedQuery.isEmpty()) return true;
+                    String name = p.getName() != null ? p.getName().toLowerCase(Locale.ROOT) : "";
+                    String tip = p.getTags() != null && p.getTags().get("localTip") != null
+                            ? p.getTags().get("localTip").toLowerCase(Locale.ROOT) : "";
+                    return name.contains(normalizedQuery) || tip.contains(normalizedQuery);
+                })
+                .sorted(Comparator.comparingDouble(Poi::getRating).reversed()
+                        .thenComparingInt(Poi::getEstimatedCost))
+                .limit(10)
+                .map(p -> {
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("poiId", p.getId().toString());
+                    item.put("name", p.getName());
+                    item.put("category", p.getCategory().name());
+                    item.put("priceTier", p.getPriceTier());
+                    item.put("estimatedGroupCost", p.getEstimatedCost() * trip.getPeopleCount());
+                    item.put("rating", p.getRating());
+                    if (p.getTags() != null && p.getTags().get("localTip") != null) {
+                        item.put("localTip", p.getTags().get("localTip"));
+                    }
+                    return item;
+                })
+                .toList();
+    }
+
+    @Transactional
+    public StopResponse swapStop(UUID tripId, UUID stopId, UUID newPoiId) {
+        Trip trip = tripRepository.findWithStopsById(tripId)
+                .orElseThrow(() -> new NoSuchElementException("Trip not found: " + tripId));
+
+        ItineraryStop target = trip.getStops().stream()
+                .filter(s -> s.getId().equals(stopId))
+                .findFirst()
+                .orElseThrow(() -> new NoSuchElementException("Stop not found: " + stopId));
+
+        Poi newPoi = poiRepository.findById(newPoiId)
+                .orElseThrow(() -> new NoSuchElementException("Place not found: " + newPoiId));
+
+        boolean alreadyInTrip = trip.getStops().stream()
+                .anyMatch(s -> !s.getId().equals(stopId) && s.getPoi().getId().equals(newPoiId));
+        if (alreadyInTrip) {
+            throw new IllegalArgumentException("Place '" + newPoi.getName() + "' is already in this itinerary.");
+        }
+
+        target.setPoi(newPoi);
+        target.setEstimatedCost(newPoi.getEstimatedCost() * trip.getPeopleCount());
+        target.setLocked(true);
+
+        int dayNumber = target.getDayNumber();
+        List<ItineraryStop> dayStops = trip.getStops().stream()
+                .filter(s -> s.getDayNumber() == dayNumber)
+                .sorted(Comparator.comparingInt(ItineraryStop::getOrderIndex))
+                .toList();
+
+        List<GeoPoint> routePoints = dayStops.stream()
+                .map(s -> new GeoPoint(s.getPoi().getLat(), s.getPoi().getLng()))
+                .toList();
+        String polyline = routingClient.getRoutePolyline(routePoints);
+
+        Map<String, String> polylines = new HashMap<>(trip.getRoutePolylines());
+        polylines.put(String.valueOf(dayNumber), polyline);
+        trip.setRoutePolylines(polylines);
+        trip.setEstimatedTotalCost(trip.getStops().stream().mapToInt(ItineraryStop::getEstimatedCost).sum());
+        tripRepository.save(trip);
+
+        return tripMapper.toStopResponse(target);
     }
 }

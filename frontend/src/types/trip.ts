@@ -90,3 +90,15 @@ export interface SseProgressEvent {
   progress: number;
   metadata?: Record<string, unknown>;
 }
+
+export interface AgentChatTurn {
+  role: 'user' | 'model';
+  text: string;
+}
+
+export interface AgentChatResponse {
+  reply: string;
+  actionsTaken: string[];
+  trip: TripResponse;
+  modified: boolean;
+}

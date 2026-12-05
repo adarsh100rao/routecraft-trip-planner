@@ -1,4 +1,6 @@
 import type {
+  AgentChatResponse,
+  AgentChatTurn,
   DayPlanResponse,
   GenerateTripRequest,
   StopResponse,
@@ -69,6 +71,24 @@ export async function reoptimizeDay(
   });
   if (!res.ok) {
     throw new Error('Failed to re-optimize day');
+  }
+  return res.json();
+}
+
+export async function sendCopilotMessage(
+  tripId: string,
+  message: string,
+  activeDay: number,
+  history: AgentChatTurn[]
+): Promise<AgentChatResponse> {
+  const res = await fetch(`${API_BASE}/${tripId}/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message, activeDay, history }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: 'Trip Copilot request failed' }));
+    throw new Error(err.message || `HTTP ${res.status}`);
   }
   return res.json();
 }

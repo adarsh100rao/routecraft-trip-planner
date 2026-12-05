@@ -6,6 +6,7 @@ import { GenerationStepper } from './components/GenerationStepper';
 import { BudgetBreakdownBar } from './components/BudgetBreakdownBar';
 import { DayTimeline } from './components/DayTimeline';
 import { InteractiveMap } from './components/InteractiveMap';
+import { TripCopilotPanel } from './components/TripCopilotPanel';
 import { deleteStop, fetchTrip, reoptimizeDay, toggleStopLock } from './api/tripApi';
 
 function updateUrlParams(tripId: string | null, day?: number) {
@@ -280,6 +281,12 @@ export function App() {
                 />
               </div>
             </div>
+
+            <TripCopilotPanel
+              trip={trip}
+              activeDay={activeDayPlan.dayNumber}
+              onTripUpdated={setTrip}
+            />
           </div>
         )}
       </main>
