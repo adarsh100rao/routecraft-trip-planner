@@ -16,6 +16,8 @@ public interface PoiRepository extends JpaRepository<Poi, UUID> {
 
     List<Poi> findByExternalIdIn(Collection<String> externalIds);
 
+    List<Poi> findByTileKeyIn(Collection<String> tileKeys);
+
     @Query(value = """
             SELECT * FROM pois
             WHERE ST_DWithin(

@@ -71,7 +71,11 @@ public class GeminiCuratedPoiClient {
 
         try {
             long t0 = System.currentTimeMillis();
-            JsonNode rawItems = callGeminiForCommunityPicks(destination, center);
+            double bboxHalfDiagKm = new GeoPoint(south, west).haversineKm(new GeoPoint(north, east)) / 2.0;
+            double maxDistanceKm = Math.max(MAX_DISTANCE_FROM_CENTER_KM, Math.min(450.0, bboxHalfDiagKm * 1.15));
+            boolean isWideRegion = maxDistanceKm > 60.0;
+
+            JsonNode rawItems = callGeminiForCommunityPicks(destination, center, isWideRegion);
             if (rawItems == null || !rawItems.isArray() || rawItems.isEmpty()) {
                 return List.of();
             }
@@ -84,7 +88,7 @@ public class GeminiCuratedPoiClient {
             List<CompletableFuture<Poi>> futures = new ArrayList<>();
             for (JsonNode item : rawItems) {
                 futures.add(CompletableFuture.supplyAsync(
-                        () -> buildAndGroundPoi(tileKey, destination, center, bbox, item, sem),
+                        () -> buildAndGroundPoi(tileKey, destination, center, bbox, maxDistanceKm, item, sem),
                         virtualThreadExecutor));
             }
 
@@ -109,16 +113,20 @@ public class GeminiCuratedPoiClient {
         }
     }
 
-    private JsonNode callGeminiForCommunityPicks(String destination, GeoPoint center) throws Exception {
+    private JsonNode callGeminiForCommunityPicks(String destination, GeoPoint center, boolean isWideRegion) throws Exception {
         String model = properties.external().geminiModel();
         String apiKey = properties.external().geminiApiKey();
         String url = "https://generativelanguage.googleapis.com/v1beta/models/"
                 + model + ":generateContent?key=" + apiKey;
 
+        String regionGuidance = isWideRegion
+                ? "- Because \"%s\" is a large state/region, concentrate your 28 picks across its top 2 to 3 iconic tourist hubs (pairing attractions with nearby local restaurants and cafes in each hub so daily routes stay practical).\n".formatted(destination)
+                : "";
+
         String prompt = """
                 You are a local travel expert synthesizing the most upvoted Reddit travel community recommendations (e.g. r/indiatravel, r/solotravel, and city subreddits) for "%s" (center coordinates %.4f, %.4f).
                 Return a JSON array of 28 REAL, famous, authentic, community-favorite places in and around "%s":
-                - Include 14 must-visit attractions/experiences covering CULTURE, NATURE, ADVENTURE, SHOPPING, NIGHTLIFE, and ATTRACTION — including at least 3 premium/luxury experiences (priceTier 3-4, e.g., luxury shopping galleries, iconic rooftop lounges, spa/heritage experiences, private tours, or upscale art/cultural venues with realistic INR costs 3000-15000 per person).
+                %s- Include 14 must-visit attractions/experiences covering CULTURE, NATURE, ADVENTURE, SHOPPING, NIGHTLIFE, and ATTRACTION — including at least 3 premium/luxury experiences (priceTier 3-4, e.g., luxury shopping galleries, iconic rooftop lounges, spa/heritage experiences, private tours, or upscale art/cultural venues with realistic INR costs 3000-15000 per person).
                 - Include 14 iconic local RESTAURANT and CAFE spots spread across ALL price tiers so both budget and luxury travelers are served:
                   * 4 budget/street-food legends (priceTier 1, estimatedCostInr 150-400)
                   * 5 popular mid-range cafes & restaurants (priceTier 2, estimatedCostInr 500-1200)
@@ -140,7 +148,7 @@ public class GeminiCuratedPoiClient {
                   "localTip": "Concise 1-sentence insider tip on what to order or why travelers love it"
                 }
                 Return ONLY the JSON array.
-                """.formatted(destination, center.lat(), center.lng(), destination);
+                """.formatted(destination, center.lat(), center.lng(), destination, regionGuidance);
 
         Map<String, Object> body = Map.of(
                 "contents", List.of(Map.of("parts", List.of(Map.of("text", prompt)))),
@@ -172,7 +180,7 @@ public class GeminiCuratedPoiClient {
 
     private Poi buildAndGroundPoi(
             String tileKey, String destination, GeoPoint center,
-            String bbox, JsonNode item, Semaphore sem) {
+            String bbox, double maxDistanceKm, JsonNode item, Semaphore sem) {
         String name = item.path("name").asText("").trim();
         if (name.length() < 2) return null;
 
@@ -180,7 +188,7 @@ public class GeminiCuratedPoiClient {
         double approxLng = item.path("lng").asDouble(Double.NaN);
 
         // Attempt to ground exact coordinates in OpenStreetMap via Photon bounded search
-        GeoPoint groundedPoint = groundViaPhoton(name, bbox, center, sem);
+        GeoPoint groundedPoint = groundViaPhoton(name, bbox, center, maxDistanceKm, sem);
         String groundingStatus;
         GeoPoint finalPoint;
 
@@ -188,7 +196,7 @@ public class GeminiCuratedPoiClient {
             finalPoint = groundedPoint;
             groundingStatus = "OSM_VERIFIED";
         } else if (!Double.isNaN(approxLat) && !Double.isNaN(approxLng)
-                && center.haversineKm(new GeoPoint(approxLat, approxLng)) <= MAX_DISTANCE_FROM_CENTER_KM) {
+                && center.haversineKm(new GeoPoint(approxLat, approxLng)) <= maxDistanceKm) {
             finalPoint = new GeoPoint(approxLat, approxLng);
             groundingStatus = "COMMUNITY_CURATED";
         } else {
@@ -242,7 +250,8 @@ public class GeminiCuratedPoiClient {
         return poi;
     }
 
-    private GeoPoint groundViaPhoton(String placeName, String bbox, GeoPoint cityCenter, Semaphore sem) {
+    private GeoPoint groundViaPhoton(
+            String placeName, String bbox, GeoPoint cityCenter, double maxDistanceKm, Semaphore sem) {
         try {
             sem.acquire();
             try {
@@ -265,7 +274,7 @@ public class GeminiCuratedPoiClient {
                     JsonNode coords = f.path("geometry").path("coordinates");
                     if (coords.isArray() && coords.size() >= 2) {
                         GeoPoint candidate = new GeoPoint(coords.get(1).asDouble(), coords.get(0).asDouble());
-                        if (cityCenter.haversineKm(candidate) <= MAX_DISTANCE_FROM_CENTER_KM) {
+                        if (cityCenter.haversineKm(candidate) <= maxDistanceKm) {
                             return candidate;
                         }
                     }

@@ -30,14 +30,14 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 class TripCopilotAgentServiceTest {
 
     private static final String EXPECTED_URL =
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=test-api-key";
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent?key=test-api-key";
 
     private TripEngineProperties testProperties() {
         return new TripEngineProperties(
                 new TripEngineProperties.Tile(0.08, 7, 15000, 45000),
                 new TripEngineProperties.External(
                         "https://nominatim.example", "https://overpass.example", "https://osrm.example",
-                        "test-api-key", "gemini-3.1-flash-lite", "test-agent", 5000, 3000)
+                        "test-api-key", "gemini-4-neon", "test-agent", 5000, 3000)
         );
     }
 

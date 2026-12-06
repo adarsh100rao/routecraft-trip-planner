@@ -99,7 +99,8 @@ public class TripGenerationOrchestrator {
             // Stage 2: Spatial Tile Cache lookup / Overpass fetch
             sseJobRegistry.emit(jobId, "STAGE_UPDATE",
                     SseProgressEvent.of("FETCHING_POIS", "Querying PostGIS spatial tile cache...", 28));
-            SpatialTileService.TileFetchResult tileResult = spatialTileService.getPoisNear(request.destination(), loc.center());
+            SpatialTileService.TileFetchResult tileResult =
+                    spatialTileService.getPoisNear(request.destination(), loc.center(), loc.regionRadiusKm());
 
             if (tileResult.pois().isEmpty()) {
                 sseJobRegistry.fail(jobId, "No places found near " + request.destination() + ". Try a larger city.");

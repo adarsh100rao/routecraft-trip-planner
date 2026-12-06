@@ -64,6 +64,10 @@ public class SpatialTileService {
     public record TileFetchResult(List<Poi> pois, boolean cacheHit, long fetchDurationMs) {}
 
     public TileFetchResult getPoisNear(String destination, GeoPoint center) {
+        return getPoisNear(destination, center, 0.0);
+    }
+
+    public TileFetchResult getPoisNear(String destination, GeoPoint center, double regionRadiusKm) {
         long startNanos = System.nanoTime();
         double grid = properties.tile().gridSizeDegrees();
         Instant freshnessThreshold = Instant.now().minus(properties.tile().ttlDays(), ChronoUnit.DAYS);
@@ -85,7 +89,7 @@ public class SpatialTileService {
             cacheHitCounter.increment();
         } else {
             cacheMissCounter.increment();
-            fetchAndPersistMissingTiles(destination, center, missingTiles, freshnessThreshold);
+            fetchAndPersistMissingTiles(destination, center, missingTiles, freshnessThreshold, regionRadiusKm);
         }
 
         double radius = properties.tile().defaultSearchRadiusMeters();
@@ -98,12 +102,29 @@ public class SpatialTileService {
                     center.lat(), center.lng(), properties.tile().expandedSearchRadiusMeters(), 300);
         }
 
+        // Support state/region destinations whose POIs sit >45km from the geographic centroid
+        if (pois.size() < 15) {
+            LinkedHashMap<UUID, Poi> merged = new LinkedHashMap<>();
+            pois.forEach(p -> merged.put(p.getId(), p));
+            poiRepository.findByTileKeyIn(keys).forEach(p -> merged.putIfAbsent(p.getId(), p));
+            if (merged.size() < 15 && regionRadiusKm > 45.0) {
+                double regionMeters = Math.min(regionRadiusKm * 1150.0, 450_000.0);
+                log.info("State/region destination '{}' ({}km radius) — expanding PostGIS query to {}m",
+                        destination, Math.round(regionRadiusKm), Math.round(regionMeters));
+                poiRepository.findWithinRadius(center.lat(), center.lng(), regionMeters, 300)
+                        .forEach(p -> merged.putIfAbsent(p.getId(), p));
+            }
+            pois = new ArrayList<>(merged.values());
+        }
+
         long elapsedNanos = System.nanoTime() - startNanos;
         (fullCacheHit ? hitTimer : missTimer).record(elapsedNanos, java.util.concurrent.TimeUnit.NANOSECONDS);
         return new TileFetchResult(pois, fullCacheHit, elapsedNanos / 1_000_000);
     }
 
-    private void fetchAndPersistMissingTiles(String destination, GeoPoint center, List<TileSpec> missingTiles, Instant freshnessThreshold) {
+    private void fetchAndPersistMissingTiles(
+            String destination, GeoPoint center, List<TileSpec> missingTiles,
+            Instant freshnessThreshold, double regionRadiusKm) {
         // Merge missing tiles into a single bounding box query to avoid external API rate limits,
         // while locking on the center tile key to prevent concurrent cache stampedes.
         String lockKey = missingTiles.get(0).key();
@@ -127,6 +148,17 @@ public class SpatialTileService {
             double west = stillMissing.stream().mapToDouble(TileSpec::west).min().orElseThrow();
             double north = stillMissing.stream().mapToDouble(TileSpec::north).max().orElseThrow();
             double east = stillMissing.stream().mapToDouble(TileSpec::east).max().orElseThrow();
+
+            if (regionRadiusKm > 45.0) {
+                double cappedKm = Math.min(regionRadiusKm, 400.0);
+                double latDelta = cappedKm / 111.0;
+                double cosLat = Math.max(0.2, Math.cos(Math.toRadians(center.lat())));
+                double lngDelta = cappedKm / (111.0 * cosLat);
+                south = Math.min(south, center.lat() - latDelta);
+                north = Math.max(north, center.lat() + latDelta);
+                west = Math.min(west, center.lng() - lngDelta);
+                east = Math.max(east, center.lng() + lngDelta);
+            }
 
             String primaryTileKey = stillMissing.get(stillMissing.size() / 2).key();
             List<Poi> fetchedPois = poiProviderClient.fetchPoisInBoundingBox(primaryTileKey, destination, center, south, west, north, east);

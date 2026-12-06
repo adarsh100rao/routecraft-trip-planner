@@ -62,8 +62,23 @@ public class NominatimGeocodingClient implements GeocodingClient {
         double lat = first.get("lat").asDouble();
         double lng = first.get("lon").asDouble();
         String displayName = first.has("display_name") ? first.get("display_name").asText() : destination;
+        GeoPoint center = new GeoPoint(lat, lng);
 
-        GeocodedLocation result = new GeocodedLocation(displayName, new GeoPoint(lat, lng));
+        double regionRadiusKm = 15.0;
+        JsonNode bbox = first.path("boundingbox");
+        if (bbox.isArray() && bbox.size() == 4) {
+            try {
+                double south = bbox.get(0).asDouble();
+                double north = bbox.get(1).asDouble();
+                double west = bbox.get(2).asDouble();
+                double east = bbox.get(3).asDouble();
+                double diagKm = new GeoPoint(south, west).haversineKm(new GeoPoint(north, east));
+                regionRadiusKm = Math.max(15.0, diagKm / 2.0);
+            } catch (Exception ignored) {
+            }
+        }
+
+        GeocodedLocation result = new GeocodedLocation(displayName, center, regionRadiusKm);
         localCache.put(key, result);
         return result;
     }
